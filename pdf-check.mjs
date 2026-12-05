@@ -1,4 +1,4 @@
-import { openPdf, withPdfPage } from './pdf.mjs?v=13';
+import { openPdf, withPdfPage } from './pdf.mjs?v=14';
 
 function grayPixels(canvas) {
   const rgba = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;

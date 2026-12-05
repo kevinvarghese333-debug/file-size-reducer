@@ -1,4 +1,4 @@
-import { compressPage } from './compress.mjs?v=13';
+import { compressPage } from './compress.mjs?v=14';
 
 const assets = new URL('./vendor/pdfjs-6.5.438/', import.meta.url);
 

@@ -1,9 +1,9 @@
-import { getPdfSettings } from './pdf-settings.mjs?v=13';
-import { compressImage, uniqueJpegName, uniqueOutputName } from './compress.mjs?v=13';
-import { compressPdfFile } from './pdf-output.mjs?v=13';
-import { openPdf, renderPdfPage } from './pdf.mjs?v=13';
-import { makeZip } from './zip.mjs?v=13';
-import { startDiagnosticJob, diagnosticLogBlob } from './diagnostics.mjs?v=13';
+import { getPdfSettings } from './pdf-settings.mjs?v=14';
+import { compressImage, uniqueJpegName, uniqueOutputName } from './compress.mjs?v=14';
+import { compressPdfFile } from './pdf-output.mjs?v=14';
+import { openPdf, renderPdfPage } from './pdf.mjs?v=14';
+import { makeZip } from './zip.mjs?v=14';
+import { startDiagnosticJob, diagnosticLogBlob } from './diagnostics.mjs?v=14';
 
 const choose = document.querySelector('#choose');
 const filesInput = document.querySelector('#files');
@@ -361,7 +361,7 @@ for (const input of formatInputs) {
     document.title = 'Image Desk — ' + (deed ? 'Deed copies under 498 KB' : pdf ? 'PDFs under 200 KB' : 'JPEGs under 200 KB');
     pdfOptions.hidden = !pdf;
     formatHelp.textContent = deed
-      ? 'Only for deed copies. Automatic preserves gray tones for handwriting and keeps colors where detected. Each PDF stays below 498 KB. Clearer output may need more files: if more than 2 are required, review the count and choose Proceed or Cancel. Preview handwriting and stamps before use.'
+      ? 'Only for deed copies. Tries one compact PDF below 498 KB, then two, preserving gray tones and detected colors. Compact output can soften fine handwriting. If detail checks require more than 2 files, review the count and choose Proceed or Cancel. Preview handwriting and stamps before use.'
       : pdf
       ? 'Automatic analyzes each page and may use black & white for text scans. It tries 150 dpi when needed and combines pages into as few PDFs as possible, each below 200 KB. If more than 4 are needed, it shows the checked file count and asks you to proceed or cancel. Conversion stops if size and detail checks cannot be met. Preview handwriting and stamps before use.'
       : 'Each PDF page becomes a separate JPEG under 200 KB.';

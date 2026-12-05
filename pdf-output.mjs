@@ -1,10 +1,11 @@
-import { grayscalePixels } from './grayscale.mjs?v=13';
-import { getPdfSettings, compressionProfiles, minimumPageDpi, choosePageAppearance, pageJpegQuality } from './pdf-settings.mjs?v=13';
-import { loadImage } from './compress.mjs?v=13';
-import { openPdf, withPdfPage } from './pdf.mjs?v=13';
+import { grayscalePixels } from './grayscale.mjs?v=14';
+import { getPdfSettings, compressionProfiles, minimumPageDpi, choosePageAppearance, pageJpegQuality } from './pdf-settings.mjs?v=14';
+import { loadImage } from './compress.mjs?v=14';
+import { openPdf, withPdfPage } from './pdf.mjs?v=14';
 import { encodeCcittFax } from './vendor/pdf-codec-5.9.0/image/ccitt-encode.js';
-import { checkPdfParts } from './pdf-check.mjs?v=13';
-import { analyzeCanvas, otsuThreshold } from './page-analysis.mjs?v=13';
+import { checkPdfParts } from './pdf-check.mjs?v=14';
+import { analyzeCanvas, otsuThreshold } from './page-analysis.mjs?v=14';
+import { compactPageWeight, compressCompactDeed } from './compact-deed.mjs?v=14';
 
 export const PDF_BYTE_LIMIT = 200_000;
 export const MAX_PDF_PARTS = 4;
@@ -30,7 +31,7 @@ export function buildPdf(pages) {
     append('\nendobj\n');
   }
 
-  append('%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n');
+  append('%PDF-1.5\n%\u00e2\u00e3\u00cf\u00d3\n');
   object(1, '<< /Type /Catalog /Pages 2 0 R >>');
   const children = pages.map((_, index) => (3 + index * 3) + ' 0 R').join(' ');
   object(2, '<< /Type /Pages /Count ' + pages.length + ' /Kids [' + children + '] >>');
@@ -44,7 +45,7 @@ export function buildPdf(pages) {
       '] /Resources << /XObject << /Im ' + (number + 1) + ' 0 R >> >> /Contents ' + (number + 2) + ' 0 R >>');
 
     offsets[number + 1] = length;
-    const encoding = page.fax
+    const encoding = page.jpx ? (page.grayscale ? '/DeviceGray' : '/DeviceRGB') + ' /BitsPerComponent 8 /Filter /JPXDecode' : page.fax
       ? '/DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns ' +
         page.imageWidth + ' /Rows ' + page.imageHeight + ' /BlackIs1 false /EndOfBlock false >>'
       : page.monochrome ? '/DeviceGray /BitsPerComponent 1 /Filter /FlateDecode'
@@ -266,7 +267,7 @@ export async function compressPdfFile(file, isPdf, signal, onProgress, mode = 'a
     record('document_started', { outputOption: settings.id, inputBytes: file.size, appearance: mode, maximumParts: maximumParts,
       maximumPartBytes: byteLimit, minimumDetailRetention: 0.92,
       automaticTonePreservation: settings.id === 'deed' && mode === 'auto',
-      selectionPolicy: settings.id === 'deed' && mode !== 'monochrome' ? 'clarity-first' : 'fewest-checked-parts',
+      selectionPolicy: settings.id === 'deed' && mode !== 'monochrome' ? 'compact-then-clarity' : 'fewest-checked-parts',
       handwritingDpiFloor: settings.id === 'deed' ? 200 : null });
     if (isPdf) source = await openPdf(file, signal);
     signal.throwIfAborted();
@@ -276,7 +277,10 @@ export async function compressPdfFile(file, isPdf, signal, onProgress, mode = 'a
       signal.throwIfAborted();
       onProgress('Analyzing page ' + number + ' of ' + total + '…');
       const analysis = isPdf
-        ? await withPdfPage(source.document, number, signal, canvas => analyzeCanvas(canvas, 200), 200)
+        ? await withPdfPage(source.document, number, signal, async canvas => ({
+          ...analyzeCanvas(canvas, 200),
+          ...(settings.id === 'deed' && mode !== 'monochrome' ? { compactWeight: await compactPageWeight(canvas) } : {}),
+        }), 200)
         : await withImageCanvas(file, signal, canvas => analyzeCanvas(canvas, 200));
       analyses.push(analysis);
       record('page_analysis', { page: number, ...analysis,
@@ -321,6 +325,20 @@ export async function compressPdfFile(file, isPdf, signal, onProgress, mode = 'a
           best = await checkedResult(parts, source.document, total, signal, onProgress, record, settings);
           if (parts.length === 1) return best;
         }
+      }
+    }
+
+    if (isPdf && settings.id === 'deed' && mode !== 'monochrome') {
+      onProgress('Trying a compact deed PDF…');
+      try {
+        const compact = await compressCompactDeed({ analyses, settings, mode, signal, buildPdf,
+          renderPage: (number, consume) => withPdfPage(source.document, number, signal, consume, 200),
+          checkResult: parts => checkedResult(parts, source.document, total, signal, onProgress, record, settings),
+          onProgress, record });
+        if (compact) return best && best.parts.length <= compact.parts.length ? best : compact;
+      } catch (error) {
+        signal.throwIfAborted();
+        record('compact_unavailable', { reason: error.message });
       }
     }
 
