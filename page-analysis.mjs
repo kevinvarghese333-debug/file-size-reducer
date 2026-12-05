@@ -68,8 +68,11 @@ export function analyzeCanvas(canvas, dpi = 200) {
   const median = heights.length ? heights[Math.floor(heights.length / 2)] : null;
   const consistent = median
     ? heights.filter(value => value >= median * 0.7 && value <= median * 1.3).length / heights.length : 0;
-  const printedText = heights.length >= 8 && consistent >= 0.6 && ink / (width * height) < 0.4;
-  const textHeight = printedText ? heights[Math.floor(heights.length * 0.2)] : null;
+  const smallLineHeight = heights.length ? heights[Math.floor(heights.length * 0.2)] : 0;
+  // Tiny disconnected marks in handwriting/scan grain are not reliable text lines.
+  const printedText = heights.length >= 8 && consistent >= 0.6 &&
+    smallLineHeight >= dpi * 0.05 && ink / (width * height) < 0.4;
+  const textHeight = printedText ? smallLineHeight : null;
   const minimumTextPixels = 10;
   const minimumDpi = textHeight
     ? Math.min(300, Math.max(150, Math.ceil((dpi * minimumTextPixels / textHeight) / 10) * 10)) : 180;
@@ -78,6 +81,7 @@ export function analyzeCanvas(canvas, dpi = 200) {
     referenceDpi: dpi,
     pageType: printedText ? 'printed-text' : 'mixed-or-handwritten',
     textLineCount: heights.length,
+    medianLineHeight: median,
     estimatedTextHeight: textHeight,
     lineConsistency: Number(consistent.toFixed(3)),
     minimumDpi,

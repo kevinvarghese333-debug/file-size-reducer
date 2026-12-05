@@ -4,7 +4,7 @@ const settings = Object.freeze({
 });
 
 export function getPdfSettings(format = 'pdf') {
-  if (!settings[format]) throw new Error('Unknown PDF output option.');
+  if (!Object.hasOwn(settings, format)) throw new Error('Unknown PDF output option.');
   return settings[format];
 }
 
@@ -21,11 +21,28 @@ export function compressionProfiles(policy) {
   return profiles;
 }
 
-export function minimumPageDpi(analysis, policy, targetDpi) {
+export function minimumPageDpi(analysis, policy, targetDpi, requestedMode = 'auto') {
   if (policy.id !== 'deed') return targetDpi === 150 ? 150 : analysis.minimumDpi;
   // Retain at least 10 estimated pixels of text height. Unknown handwriting
-  // and mixed pages keep a conservative 150 dpi floor. Decoded checks also apply.
-  if (!analysis.estimatedTextHeight) return 150;
-  return Math.min(300, Math.max(policy.lowestDpi,
+  // and mixed pages keep at least 200 dpi. Decoded checks also apply.
+  if (!analysis.estimatedTextHeight) return 200;
+  const textDpi = Math.min(300, Math.max(policy.lowestDpi,
     Math.ceil((analysis.referenceDpi * 10 / analysis.estimatedTextHeight) / 10) * 10));
+  // A heuristic print classification must not lower Automatic deed clarity.
+  return requestedMode === 'monochrome' ? textDpi : Math.max(200, textDpi);
+}
+
+export function choosePageAppearance(analysis, policy, requestedMode = 'auto') {
+  if (requestedMode !== 'auto') return requestedMode;
+  if (policy.id === 'deed') {
+    return analysis.recommendedMode === 'color' ? 'color' : 'grayscale';
+  }
+  return analysis.recommendedMode;
+}
+
+export function pageJpegQuality(analysis, policy, appearance, profileQuality) {
+  if (policy.id !== 'deed' || appearance === 'monochrome') return profileQuality;
+  // Start with high quality. Reduce it per page only when that page exceeds its byte limit.
+  const minimum = 0.9;
+  return Math.max(profileQuality, minimum);
 }

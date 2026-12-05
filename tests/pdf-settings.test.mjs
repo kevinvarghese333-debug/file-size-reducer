@@ -33,7 +33,8 @@ test('deed lower DPI preserves estimated text height and conservative unknown-te
   const policy = getPdfSettings('deed');
   assert.ok(compressionProfiles(policy).some(p => p.dpi === 100));
   assert.ok(compressionProfiles(getPdfSettings()).every(p => p.dpi >= 150));
-  assert.equal(minimumPageDpi({ estimatedTextHeight: 18, referenceDpi: 200 }, policy, 100), 120);
+  assert.equal(minimumPageDpi({ estimatedTextHeight: 18, referenceDpi: 200 }, policy, 100), 200);
+  assert.equal(minimumPageDpi({ estimatedTextHeight: 18, referenceDpi: 200 }, policy, 100, 'monochrome'), 120);
   assert.equal(minimumPageDpi({ estimatedTextHeight: 10, referenceDpi: 200 }, policy, 100), 200);
-  assert.equal(minimumPageDpi({ estimatedTextHeight: null }, policy, 100), 150);
+  assert.equal(minimumPageDpi({ estimatedTextHeight: null }, policy, 100), 200);
 });

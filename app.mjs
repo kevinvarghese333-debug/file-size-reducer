@@ -1,9 +1,9 @@
-import { getPdfSettings } from './pdf-settings.mjs?v=12';
-import { compressImage, uniqueJpegName, uniqueOutputName } from './compress.mjs?v=12';
-import { compressPdfFile } from './pdf-output.mjs?v=12';
-import { openPdf, renderPdfPage } from './pdf.mjs?v=12';
-import { makeZip } from './zip.mjs?v=12';
-import { startDiagnosticJob, diagnosticLogBlob } from './diagnostics.mjs?v=12';
+import { getPdfSettings } from './pdf-settings.mjs?v=13';
+import { compressImage, uniqueJpegName, uniqueOutputName } from './compress.mjs?v=13';
+import { compressPdfFile } from './pdf-output.mjs?v=13';
+import { openPdf, renderPdfPage } from './pdf.mjs?v=13';
+import { makeZip } from './zip.mjs?v=13';
+import { startDiagnosticJob, diagnosticLogBlob } from './diagnostics.mjs?v=13';
 
 const choose = document.querySelector('#choose');
 const filesInput = document.querySelector('#files');
@@ -113,7 +113,7 @@ function showResult(entry, blob) {
 
 function reportFailure(entry, message) {
   const mode = entry.outputFormat !== 'jpeg'
-    ? ({ auto: 'Automatic', monochrome: 'Black & white', color: 'Original colors' }[entry.pdfMode]) : '';
+    ? ({ auto: 'Automatic', monochrome: 'Black & white', grayscale: 'Grayscale', color: 'Original colors' }[entry.pdfMode]) : '';
   const context = entry.pageLabel || mode;
   entry.status.textContent = (context ? context + ' · ' : '') + message;
   entry.status.classList.add('error');
@@ -234,7 +234,8 @@ function requestPdfApproval(entry, result, signal) {
   entry.pendingResult = result;
   counts.awaiting++;
   const count = result.parts.length;
-  entry.status.textContent = count + ' PDFs are needed at the checked settings, each below ' + entry.pdfSettings.limitLabel + '. This exceeds the target of ' + entry.pdfSettings.maximumParts + '. Proceed?';
+  const reason = entry.outputFormat === 'deed' && entry.pdfMode !== 'monochrome' ? 'To preserve scan detail, ' : '';
+  entry.status.textContent = reason + count + ' PDFs are needed at the checked settings, each below ' + entry.pdfSettings.limitLabel + '. This exceeds the target of ' + entry.pdfSettings.maximumParts + '. Proceed?';
   entry.log.record('approval_requested', { partCount: count, pageCount: result.pageCount,
     parts: result.parts.map(part => ({ pageStart: part.pageStart, pageEnd: part.pageEnd, bytes: part.blob.size })) });
   const proposal = document.createElement('div');
@@ -242,7 +243,8 @@ function requestPdfApproval(entry, result, signal) {
   const list = document.createElement('ol');
   for (const part of result.parts) {
     const item = document.createElement('li');
-    item.textContent = 'Pages ' + part.pageStart + '–' + part.pageEnd + ' · ' + formatSize(part.blob.size);
+    item.textContent = 'Pages ' + part.pageStart + '–' + part.pageEnd + ' · ' + formatSize(part.blob.size) +
+      (part.detail ? ' · ' + part.detail : '');
     list.append(item);
   }
   const actions = document.createElement('div');
@@ -359,7 +361,7 @@ for (const input of formatInputs) {
     document.title = 'Image Desk — ' + (deed ? 'Deed copies under 498 KB' : pdf ? 'PDFs under 200 KB' : 'JPEGs under 200 KB');
     pdfOptions.hidden = !pdf;
     formatHelp.textContent = deed
-      ? 'Only for deed copies. Aims for 1 or 2 PDFs, each below 498 KB. Reduces resolution when needed while checking text size and image detail. If more than 2 files are needed, review the exact count and sizes, then choose Proceed or Cancel. Preview handwriting and stamps before use.'
+      ? 'Only for deed copies. Automatic preserves gray tones for handwriting and keeps colors where detected. Each PDF stays below 498 KB. Clearer output may need more files: if more than 2 are required, review the count and choose Proceed or Cancel. Preview handwriting and stamps before use.'
       : pdf
       ? 'Automatic analyzes each page and may use black & white for text scans. It tries 150 dpi when needed and combines pages into as few PDFs as possible, each below 200 KB. If more than 4 are needed, it shows the checked file count and asks you to proceed or cancel. Conversion stops if size and detail checks cannot be met. Preview handwriting and stamps before use.'
       : 'Each PDF page becomes a separate JPEG under 200 KB.';

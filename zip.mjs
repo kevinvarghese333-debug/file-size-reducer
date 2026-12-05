@@ -1,5 +1,5 @@
-import { BYTE_LIMIT } from './compress.mjs?v=12';
-import { getPdfSettings } from './pdf-settings.mjs?v=12';
+import { BYTE_LIMIT } from './compress.mjs?v=13';
+import { getPdfSettings } from './pdf-settings.mjs?v=13';
 
 const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
   let value = index;

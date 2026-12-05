@@ -1,9 +1,10 @@
-import { getPdfSettings, compressionProfiles, minimumPageDpi } from './pdf-settings.mjs?v=12';
-import { loadImage } from './compress.mjs?v=12';
-import { openPdf, withPdfPage } from './pdf.mjs?v=12';
+import { grayscalePixels } from './grayscale.mjs?v=13';
+import { getPdfSettings, compressionProfiles, minimumPageDpi, choosePageAppearance, pageJpegQuality } from './pdf-settings.mjs?v=13';
+import { loadImage } from './compress.mjs?v=13';
+import { openPdf, withPdfPage } from './pdf.mjs?v=13';
 import { encodeCcittFax } from './vendor/pdf-codec-5.9.0/image/ccitt-encode.js';
-import { checkPdfParts } from './pdf-check.mjs?v=12';
-import { analyzeCanvas, otsuThreshold } from './page-analysis.mjs?v=12';
+import { checkPdfParts } from './pdf-check.mjs?v=13';
+import { analyzeCanvas, otsuThreshold } from './page-analysis.mjs?v=13';
 
 export const PDF_BYTE_LIMIT = 200_000;
 export const MAX_PDF_PARTS = 4;
@@ -189,6 +190,12 @@ async function imagePage(canvas, dimensions, mode, quality, signal, thresholdMet
   if (mode === 'monochrome') {
     ({ bytes, fax } = await monochromeBytes(canvas, signal, thresholdMethod));
   } else {
+    if (mode === 'grayscale') {
+      const ctx = canvas.getContext('2d');
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      grayscalePixels(pixels.data);
+      ctx.putImageData(pixels, 0, 0);
+    }
     const jpeg = await new Promise((resolve, reject) => {
       canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Could not encode this page.')),
         'image/jpeg', quality);
@@ -246,8 +253,8 @@ function describeParts(parts, pages, isPdf) {
     const high = Math.max(...selected.map(page => page.dpi));
     const resolution = low === high ? String(low) : low + '–' + high;
     const modes = new Set(selected.map(page => page.mode));
-    const appearance = modes.size > 1 ? 'Color and black & white'
-      : modes.has('monochrome') ? 'Black & white' : 'Color';
+    const labels = { monochrome: 'Black & white', grayscale: 'Grayscale', color: 'Color' };
+    const appearance = [...modes].map(mode => labels[mode]).join(' + ');
     part.detail = isPdf ? resolution + ' dpi · ' + appearance : 'Image quality checked';
   }
 }
@@ -257,7 +264,10 @@ export async function compressPdfFile(file, isPdf, signal, onProgress, mode = 'a
   let source;
   try {
     record('document_started', { outputOption: settings.id, inputBytes: file.size, appearance: mode, maximumParts: maximumParts,
-      maximumPartBytes: byteLimit, minimumDetailRetention: 0.92 });
+      maximumPartBytes: byteLimit, minimumDetailRetention: 0.92,
+      automaticTonePreservation: settings.id === 'deed' && mode === 'auto',
+      selectionPolicy: settings.id === 'deed' && mode !== 'monochrome' ? 'clarity-first' : 'fewest-checked-parts',
+      handwritingDpiFloor: settings.id === 'deed' ? 200 : null });
     if (isPdf) source = await openPdf(file, signal);
     signal.throwIfAborted();
     const total = source?.document.numPages ?? 1;
@@ -269,17 +279,19 @@ export async function compressPdfFile(file, isPdf, signal, onProgress, mode = 'a
         ? await withPdfPage(source.document, number, signal, canvas => analyzeCanvas(canvas, 200), 200)
         : await withImageCanvas(file, signal, canvas => analyzeCanvas(canvas, 200));
       analyses.push(analysis);
-      record('page_analysis', { page: number, ...analysis });
+      record('page_analysis', { page: number, ...analysis,
+        selectedAppearance: choosePageAppearance(analysis, settings, mode),
+        clarityFloorDpi: minimumPageDpi(analysis, settings, settings.lowestDpi, mode) });
     }
 
     let best;
-    if (isPdf && mode !== 'monochrome' && file.size < byteLimit) {
+    if (isPdf && (mode === 'auto' || mode === 'color') && file.size < byteLimit) {
       const parts = [{ blob: new Blob([file], { type: 'application/pdf' }),
         pageStart: 1, pageEnd: total, detail: 'Original quality' }];
       return await checkedResult(parts, source.document, total, signal, onProgress, record, settings);
     }
 
-    if (isPdf && mode !== 'monochrome') {
+    if (isPdf && (mode === 'auto' || mode === 'color')) {
       onProgress('Optimizing original PDF text and graphics…');
       let optimized;
       try {
@@ -324,18 +336,40 @@ export async function compressPdfFile(file, isPdf, signal, onProgress, mode = 'a
         signal.throwIfAborted();
         const analysis = analyses[number - 1];
         // Smaller deed copies retain estimated text size and pass decoded checks.
-        const minimumDpi = minimumPageDpi(analysis, settings, profile.dpi);
+        const minimumDpi = minimumPageDpi(analysis, settings, profile.dpi, mode);
         const dpi = isPdf ? Math.max(profile.dpi, minimumDpi, analysis.forceDpi || 0) : 200;
-        const appearance = analysis.forceMode || (mode === 'auto' ? analysis.recommendedMode : mode);
+        const appearance = analysis.forceMode || choosePageAppearance(analysis, settings, mode);
+        const quality = Math.max(pageJpegQuality(analysis, settings, appearance, profile.quality), analysis.forceQuality || 0);
         const thresholdMethod = analysis.forceThreshold || analysis.thresholdMethod;
-        const signature = [dpi, appearance, thresholdMethod, appearance === 'color' ? profile.quality : 'lossless'].join('/');
+        const signature = [dpi, appearance, thresholdMethod, appearance !== 'monochrome' ? quality : 'lossless'].join('/');
         let page;
         if (previous[number - 1]?.signature === signature) {
           page = previous[number - 1].page;
         } else {
           onProgress('Compressing page ' + number + ' of ' + total + ' at ' + dpi + ' dpi…');
-          const consume = (canvas, dimensions) =>
-            imagePage(canvas, dimensions, appearance, profile.quality, signal, thresholdMethod);
+          const consume = async (canvas, dimensions) => {
+            const encode = async value => ({
+              ...await imagePage(canvas, dimensions, appearance, value, signal, thresholdMethod), quality: value,
+            });
+            let candidate = await encode(quality);
+            // Preserve as much JPEG detail as each individual page can afford.
+            // Do not reduce every page's quality merely to reduce the file count.
+            if (settings.id !== 'deed' || appearance === 'monochrome' ||
+                buildPdf([candidate]).size < byteLimit || analysis.forceQuality) return candidate;
+            let low = 0.6;
+            let high = quality;
+            const smallest = await encode(low);
+            if (buildPdf([smallest]).size >= byteLimit) return smallest;
+            candidate = smallest;
+            for (let step = 0; step < 6; step++) {
+              signal.throwIfAborted();
+              const trialQuality = (low + high) / 2;
+              const trial = await encode(trialQuality);
+              if (buildPdf([trial]).size < byteLimit) { candidate = trial; low = trialQuality; }
+              else high = trialQuality;
+            }
+            return candidate;
+          };
           page = isPdf ? await withPdfPage(source.document, number, signal, consume, dpi)
             : await withImageCanvas(file, signal, consume);
           page = { ...page, dpi, mode: appearance };
@@ -344,7 +378,7 @@ export async function compressPdfFile(file, isPdf, signal, onProgress, mode = 'a
         pages.push(page);
         bytes += page.bytes.length;
         record('page_encoded', { page: number, dpi, appearance, thresholdMethod,
-          jpegQuality: appearance === 'color' ? profile.quality : null,
+          jpegQuality: appearance !== 'monochrome' ? page.quality : null,
           encodedImageBytes: page.bytes.length,
           estimatedTextPixels: analysis.estimatedTextHeight
             ? Number((analysis.estimatedTextHeight * dpi / analysis.referenceDpi).toFixed(2)) : null });
@@ -372,7 +406,7 @@ export async function compressPdfFile(file, isPdf, signal, onProgress, mode = 'a
         const result = await checkedResult(parts, source?.document, total, signal, onProgress, record, settings);
         record('consolidation_attempt', { partCount: parts.length, previousPartCount: best?.parts.length, improved: true });
         best = result;
-        if (parts.length === 1) return result;
+        if (parts.length === 1 || settings.id === 'deed' && pages.every(page => page.mode !== 'monochrome')) return result;
       } catch (error) {
         signal.throwIfAborted();
         if (error.code !== 'PDF_DETAIL_LOSS') throw error;
@@ -380,9 +414,15 @@ export async function compressPdfFile(file, isPdf, signal, onProgress, mode = 'a
         const analysis = analyses[pageIndex];
         const candidate = pages[pageIndex];
         record('quality_rejected', { page: error.pageNumber, reason: error.message, dpi: candidate.dpi });
-        if (candidate.mode === 'monochrome' && analysis.thresholdMethod === 'otsu' && !analysis.forceThreshold) {
+        if ((candidate.mode === 'grayscale' || settings.id === 'deed' && candidate.mode === 'color') &&
+            candidate.quality < 0.97 && !analysis.forceQuality) {
+          analysis.forceQuality = 0.97;
+        } else if ((candidate.mode === 'grayscale' || settings.id === 'deed' && candidate.mode === 'color') &&
+            candidate.dpi < 300 && (!analysis.forceDpi || analysis.forceDpi < 300)) {
+          analysis.forceDpi = 300;
+        } else if (candidate.mode === 'monochrome' && analysis.thresholdMethod === 'otsu' && !analysis.forceThreshold) {
           analysis.forceThreshold = 'adaptive';
-        } else if (mode === 'auto' && candidate.mode === 'color' && !analysis.forceMode) {
+        } else if (mode === 'auto' && settings.id !== 'deed' && candidate.mode === 'color' && !analysis.forceMode) {
           analysis.forceMode = 'monochrome';
           analysis.forceThreshold = 'adaptive';
         } else if (candidate.dpi < 200 && !analysis.forceDpi) {
@@ -392,7 +432,7 @@ export async function compressPdfFile(file, isPdf, signal, onProgress, mode = 'a
           throw limitError(error.message, settings);
         }
         record('page_quality_restore', { page: error.pageNumber, forceDpi: analysis.forceDpi,
-          forceMode: analysis.forceMode, forceThreshold: analysis.forceThreshold });
+          forceMode: analysis.forceMode, forceThreshold: analysis.forceThreshold, forceQuality: analysis.forceQuality });
         index--;
         lastFailure = error.message;
       }
