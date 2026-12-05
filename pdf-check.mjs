@@ -1,4 +1,4 @@
-import { openPdf, withPdfPage } from './pdf.mjs?v=11';
+import { openPdf, withPdfPage } from './pdf.mjs?v=12';
 
 function grayPixels(canvas) {
   const rgba = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
@@ -12,14 +12,18 @@ function grayPixels(canvas) {
 // Compare strong source edges with the decoded output. A small neighborhood
 // accommodates antialiasing and the chosen monochrome threshold.
 export function retainedDetail(reference, output) {
-  if (reference.width !== output.width || reference.height !== output.height) return 0;
-  const { width, height } = reference;
+  // Matching physical page boxes can differ by one boundary pixel after ceil().
+  // Compare their shared top-left grid without rescaling or relaxing edge checks.
+  if (Math.abs(reference.width - output.width) > 1 || Math.abs(reference.height - output.height) > 1) return 0;
+  const width = Math.min(reference.width, output.width);
+  const height = Math.min(reference.height, output.height);
   const edges = new Uint8Array(width * height);
   for (let y = 1; y < height; y++) {
     for (let x = 1; x < width; x++) {
       const i = y * width + x;
-      const contrast = Math.abs(output.gray[i] - output.gray[i - 1]) +
-        Math.abs(output.gray[i] - output.gray[i - width]);
+      const outputIndex = y * output.width + x;
+      const contrast = Math.abs(output.gray[outputIndex] - output.gray[outputIndex - 1]) +
+        Math.abs(output.gray[outputIndex] - output.gray[outputIndex - output.width]);
       if (contrast >= 24) edges[i] = 1;
     }
   }
@@ -28,8 +32,9 @@ export function retainedDetail(reference, output) {
   for (let y = 2; y < height - 2; y++) {
     for (let x = 2; x < width - 2; x++) {
       const i = y * width + x;
-      const contrast = Math.abs(reference.gray[i] - reference.gray[i - 1]) +
-        Math.abs(reference.gray[i] - reference.gray[i - width]);
+      const referenceIndex = y * reference.width + x;
+      const contrast = Math.abs(reference.gray[referenceIndex] - reference.gray[referenceIndex - 1]) +
+        Math.abs(reference.gray[referenceIndex] - reference.gray[referenceIndex - reference.width]);
       if (contrast < 32) continue;
       total++;
       let match = 0;
@@ -77,6 +82,8 @@ export async function checkPdfParts(parts, source, signal, onProgress, record = 
           record('page_quality_check', {
             page: sourceNumber, detailRetention: Number(retention.toFixed(4)),
             passed: retention >= 0.92, referenceWidth: reference.width, referenceHeight: reference.height,
+            outputWidth: decoded.width, outputHeight: decoded.height,
+            boundaryNormalized: reference.width !== decoded.width || reference.height !== decoded.height,
           });
           if (retention < 0.92) {
             const error = new Error('Page ' + sourceNumber + ' lost too much image detail at the required size.');

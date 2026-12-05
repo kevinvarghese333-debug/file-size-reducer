@@ -1,9 +1,9 @@
-import { getPdfSettings, compressionProfiles, minimumPageDpi } from './pdf-settings.mjs?v=11';
-import { loadImage } from './compress.mjs?v=11';
-import { openPdf, withPdfPage } from './pdf.mjs?v=11';
+import { getPdfSettings, compressionProfiles, minimumPageDpi } from './pdf-settings.mjs?v=12';
+import { loadImage } from './compress.mjs?v=12';
+import { openPdf, withPdfPage } from './pdf.mjs?v=12';
 import { encodeCcittFax } from './vendor/pdf-codec-5.9.0/image/ccitt-encode.js';
-import { checkPdfParts } from './pdf-check.mjs?v=11';
-import { analyzeCanvas, otsuThreshold } from './page-analysis.mjs?v=11';
+import { checkPdfParts } from './pdf-check.mjs?v=12';
+import { analyzeCanvas, otsuThreshold } from './page-analysis.mjs?v=12';
 
 export const PDF_BYTE_LIMIT = 200_000;
 export const MAX_PDF_PARTS = 4;
@@ -36,8 +36,9 @@ export function buildPdf(pages) {
 
   for (const [index, page] of pages.entries()) {
     const number = 3 + index * 3;
-    const width = Number(page.width.toFixed(3));
-    const height = Number(page.height.toFixed(3));
+    // Preserve the source page box, including fractional scan dimensions.
+    const width = page.width;
+    const height = page.height;
     object(number, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + width + ' ' + height +
       '] /Resources << /XObject << /Im ' + (number + 1) + ' 0 R >> >> /Contents ' + (number + 2) + ' 0 R >>');
 

@@ -1,9 +1,9 @@
-import { getPdfSettings } from './pdf-settings.mjs?v=11';
-import { compressImage, uniqueJpegName, uniqueOutputName } from './compress.mjs?v=11';
-import { compressPdfFile } from './pdf-output.mjs?v=11';
-import { openPdf, renderPdfPage } from './pdf.mjs?v=11';
-import { makeZip } from './zip.mjs?v=11';
-import { startDiagnosticJob, diagnosticLogBlob } from './diagnostics.mjs?v=11';
+import { getPdfSettings } from './pdf-settings.mjs?v=12';
+import { compressImage, uniqueJpegName, uniqueOutputName } from './compress.mjs?v=12';
+import { compressPdfFile } from './pdf-output.mjs?v=12';
+import { openPdf, renderPdfPage } from './pdf.mjs?v=12';
+import { makeZip } from './zip.mjs?v=12';
+import { startDiagnosticJob, diagnosticLogBlob } from './diagnostics.mjs?v=12';
 
 const choose = document.querySelector('#choose');
 const filesInput = document.querySelector('#files');
